@@ -1,0 +1,10 @@
+/avi/input/
+/avi/output/
+/mask/input/
+/mask/output*/
+/mask/sam2/
+/mask/checkpoints/
+__pycache__/
+*.pt
+*.avi
+*.png
