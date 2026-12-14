@@ -93,11 +93,23 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         normal_loss = lambda_normal * (normal_error).mean()
         dist_loss = lambda_dist * (rend_dist).mean()
         fea_loss = get_fea_loss(render_pkg["feature_map"], viewpoint_cam.feature[0]) * opt.lambda_fea
-        disl_regloss = get_disk_reg_loss(gaussians, 
-                         viewpoint_cam, 
-                         scene.getTrainCameras().copy()[1] if viewpoint_cam.image_name == scene.getTrainCameras().copy()[0].image_name else scene.getTrainCameras().copy()[0], 
-                         surf_normal.detach(),
-                         mask=gaussians.view_indexs[get_view_idx(scene.getTrainCameras().copy(), viewpoint_cam.image_name)].squeeze() > 0.5) * opt.lambda_dr
+        train_views = scene.getTrainCameras().copy()
+
+        view_src = train_views[1] if viewpoint_cam.image_name == train_views[0].image_name else train_views[0]
+
+        if opt.lambda_dr > 0:
+            disl_regloss = get_disk_reg_loss(
+                gaussians,
+                viewpoint_cam,
+                view_src,
+                surf_normal.detach(),
+                mask=gaussians.view_indexs[
+                    get_view_idx(train_views, viewpoint_cam.image_name)
+                ].squeeze() > 0.5,
+                n_views=len(train_views)
+            ) * opt.lambda_dr
+        else:
+            disl_regloss = torch.zeros((), device=image.device)
 
         # loss
         total_loss = loss + dist_loss + normal_loss + fea_loss + disl_regloss
@@ -130,6 +142,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                     os.mkdir(os.path.join(dataset.model_path, 'vis'))
                 save_path = os.path.join(dataset.model_path, 'vis/iteration{}.jpg'.format(iteration))
                 image.save(save_path)
+
             # Progress bar
             ema_loss_for_log = 0.4 * loss.item() + 0.6 * ema_loss_for_log
             ema_dist_for_log = 0.4 * dist_loss.item() + 0.6 * ema_dist_for_log

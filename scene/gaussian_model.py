@@ -154,18 +154,18 @@ class GaussianModel:
         idx_tensor = torch.zeros(len(views))
         view_idx = 0
         for view in views:
-            view_points = view.points  
+            view_points = view.points
             view_color = view.original_image.cuda().reshape(3, -1).permute(1, 0)
-            view_feature = view.feature.reshape(8, -1).permute(1, 0) 
+            view_feature = view.feature.reshape(8, -1).permute(1, 0)
             points_list.append(view_points)
             color_list.append(view_color)
             fea_list.append(view_feature)
 
             view_idx_tensor = idx_tensor.clone()
             view_idx_tensor[view_idx] = 1
-            view_idx_tensor=view_idx_tensor[:, None].repeat(1, view_points.shape[0]).reshape(-1, 1)#3n 1
+            view_idx_tensor = view_idx_tensor[:, None].repeat(1, view_points.shape[0]).reshape(-1, 1)
             view_idx = view_idx + 1
-            self.view_indexs.append(view_idx_tensor)#3n 1
+            self.view_indexs.append(view_idx_tensor)
 
         pre_color = torch.cat(color_list, dim=0)
         pre_fea = torch.cat(fea_list, dim=0)
@@ -477,7 +477,8 @@ class GaussianModel:
         for i, (view, ncc, points_ncc, render_point, normal) in enumerate(zip(views, nccs, points_nccs, render_points, render_normals)):
             view_index = self.view_indexs[i].squeeze() > 0.5 # 3n
             selected_pts_mask = torch.logical_and(ncc < points_ncc, ncc < 0.5)
-            selected_pts_mask_all = selected_pts_mask[None, :].repeat(3, 1).reshape(-1)# n -> 3n
+            n_views = len(views)
+            selected_pts_mask_all = selected_pts_mask[None, :].repeat(n_views, 1).reshape(-1)  # n -> n_views*n
             selected_pts_mask_all = torch.logical_and(selected_pts_mask_all, view_index.cuda())
 
             new_xyz = self._xyz.clone()
