@@ -9,6 +9,7 @@
 # For inquiries contact  george.drettakis@inria.fr
 #
 
+import os
 import torch
 from torch import nn
 import numpy as np
@@ -40,8 +41,11 @@ class Camera(nn.Module):
         self.image_height = self.original_image.shape[1]
 
         if gt_alpha_mask is not None:
-            # self.original_image *= gt_alpha_mask.to(self.data_device)
+            # Default: keep RGB unchanged for demo-like visualization.
+            # Set SPARSE2DGS_APPLY_ALPHA_TO_RGB=1 to reproduce the earlier alpha-multiplied run.
             self.gt_alpha_mask = gt_alpha_mask.to(self.data_device)
+            if os.environ.get("SPARSE2DGS_APPLY_ALPHA_TO_RGB", "0") == "1":
+                self.original_image *= self.gt_alpha_mask
         else:
             self.original_image *= torch.ones((1, self.image_height, self.image_width), device=self.data_device)
             self.gt_alpha_mask = None

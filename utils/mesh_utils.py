@@ -90,7 +90,7 @@ class GaussianExtractor(object):
     @torch.no_grad()
     def clean(self):
         self.depthmaps = []
-        # self.alphamaps = []
+        self.alphamaps = []
         self.rgbmaps = []
         # self.normals = []
         # self.depth_normals = []
@@ -119,7 +119,7 @@ class GaussianExtractor(object):
             depth_normal = render_pkg['surf_normal']
             self.rgbmaps.append(rgb.cpu())
             self.depthmaps.append(depth.cpu())
-            # self.alphamaps.append(alpha.cpu())
+            self.alphamaps.append(alpha.cpu())
             # self.normals.append(normal.cpu())
             # self.depth_normals.append(depth_normal.cpu())
         
@@ -295,8 +295,17 @@ class GaussianExtractor(object):
         os.makedirs(gts_path, exist_ok=True)
         for idx, viewpoint_cam in tqdm(enumerate(self.viewpoint_stack), desc="export images"):
             gt = viewpoint_cam.original_image[0:3, :, :]
-            save_img_u8(gt.permute(1,2,0).cpu().numpy(), os.path.join(gts_path, '{0:05d}'.format(idx) + ".png"))
-            save_img_u8(self.rgbmaps[idx].permute(1,2,0).cpu().numpy(), os.path.join(render_path, '{0:05d}'.format(idx) + ".png"))
+            if getattr(viewpoint_cam, "gt_alpha_mask", None) is not None:
+                gt_alpha = viewpoint_cam.gt_alpha_mask.detach().cpu()
+            else:
+                gt_alpha = torch.ones_like(gt[0:1].detach().cpu())
+            render_alpha = self.alphamaps[idx].detach().cpu().clamp(0, 1)
+
+            gt_rgba = torch.cat([gt.detach().cpu(), gt_alpha], dim=0).permute(1, 2, 0).numpy()
+            render_rgba = torch.cat([self.rgbmaps[idx].detach().cpu(), render_alpha], dim=0).permute(1, 2, 0).numpy()
+            save_img_u8(gt_rgba, os.path.join(gts_path, '{0:05d}'.format(idx) + ".png"))
+            save_img_u8(render_rgba, os.path.join(render_path, '{0:05d}'.format(idx) + ".png"))
+            save_img_u8(render_alpha[0].numpy(), os.path.join(vis_path, 'alpha_{0:05d}'.format(idx) + ".png"))
             save_img_f32(self.depthmaps[idx][0].cpu().numpy(), os.path.join(vis_path, 'depth_{0:05d}'.format(idx) + ".tiff"))
             # save_img_u8(self.normals[idx].permute(1,2,0).cpu().numpy() * 0.5 + 0.5, os.path.join(vis_path, 'normal_{0:05d}'.format(idx) + ".png"))
             # save_img_u8(self.depth_normals[idx].permute(1,2,0).cpu().numpy() * 0.5 + 0.5, os.path.join(vis_path, 'depth_normal_{0:05d}'.format(idx) + ".png"))
