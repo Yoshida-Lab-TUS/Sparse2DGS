@@ -3,6 +3,27 @@ from .get_mvs_model import get_mvs_model
 import torch
 import torch.nn.functional as F
 import cv2
+import os
+import json
+
+def _memory_record(event, camera=None, shape=None):
+    """Opt-in CUDA accounting; no cache eviction or changes to inference."""
+    path = os.environ.get("SPARSE2DGS_MVS_MEMORY_LOG")
+    if not path:
+        return
+    torch.cuda.synchronize()
+    free, total = torch.cuda.mem_get_info()
+    record = dict(event=event, camera=camera, shape=shape,
+                  allocated=torch.cuda.memory_allocated(),
+                  reserved=torch.cuda.memory_reserved(),
+                  peak_allocated=torch.cuda.max_memory_allocated(),
+                  peak_reserved=torch.cuda.max_memory_reserved(),
+                  device_free=free, device_total=total)
+    print("[MVS memory] " + json.dumps(record), flush=True)
+    with open(path, "a") as stream:
+        stream.write(json.dumps(record) + "\n")
+
+@torch.no_grad()
 def get_mvs_depth(view_cam, scan=None):
     mvs_model = get_mvs_model().eval()
     view_cam = convert_dataset_dtu(view_cam, scan=scan)
@@ -13,9 +34,13 @@ def get_mvs_depth(view_cam, scan=None):
         image_list.append(image)
         proj_mat_list.append(view.proj_mat)
     
+    _memory_record("ready")
     for i in range(len(view_cam)):
+        if os.environ.get("SPARSE2DGS_MVS_MEMORY_LOG"):
+            torch.cuda.reset_peak_memory_stats()
+        _memory_record("camera_start", view_cam[i].image_name)
         print('cal {} mvs depth'.format(view_cam[i].image_name))
-        image_list_new = copy.deepcopy(image_list)
+        image_list_new = list(image_list)
         
         ref_image = image_list_new.pop(i)
 
@@ -23,7 +48,7 @@ def get_mvs_depth(view_cam, scan=None):
 
         images = torch.stack(image_list_new)[None]#1 n 3 h w 
 
-        proj_mat_new_list = copy.deepcopy(proj_mat_list)
+        proj_mat_new_list = list(proj_mat_list)
 
         ref_proj = proj_mat_new_list.pop(i)
 
@@ -46,7 +71,11 @@ def get_mvs_depth(view_cam, scan=None):
         data["proj_matrices"] = proj_matrices_ms
         data["imgs"] = images #1 n 3 h w
         data["init_depth_hypotheses"] = view_cam[i].init_depth_hypotheses[None].cuda() #b numdepth
-        mvs_out_dict = mvs_model(data, mode='test')
+        try:
+            mvs_out_dict = mvs_model(data, mode='test')
+        except torch.cuda.OutOfMemoryError:
+            _memory_record('oom_forward', view_cam[i].image_name, list(images.shape))
+            raise
         depth = mvs_out_dict["depth"]
         photometric_confidence = mvs_out_dict["photometric_confidence"]
         h, w = images.shape[3:]
@@ -56,4 +85,9 @@ def get_mvs_depth(view_cam, scan=None):
         setattr(view_cam[i], 'points', point)
         setattr(view_cam[i], 'feature', mvs_out_dict["ref_fea"])
         print('mvs_features dim is {}'.format(view_cam[i].feature.shape))
+        shape = list(images.shape)
+        # Only the four camera outputs survive; stage volumes must not overlap
+        # the next forward call. no_grad leaves ordinary training-compatible tensors.
+        del mvs_out_dict, data, images, depth, photometric_confidence, point
+        _memory_record('camera_done', view_cam[i].image_name, shape)
     return view_cam
